@@ -68,6 +68,16 @@ if [ ! -f "/etc/ssh-notes/config.json" ]; then
     sudo sed -i 's|"data_dir": "./data"|"data_dir": "/opt/ssh-notes/data"|' /etc/ssh-notes/config.json
     sudo sed -i 's|"host_key": "host_key"|"host_key": "/opt/ssh-notes/host_key"|' /etc/ssh-notes/config.json
     sudo sed -i 's|"file": "./logs/ssh-notes.log"|"file": "/var/log/ssh-notes/ssh-notes.log"|' /etc/ssh-notes/config.json
+    sudo sed -i 's|"password_file": "./users.yaml"|"password_file": "/etc/ssh-notes/users.yaml"|' /etc/ssh-notes/config.json
+    sudo sed -i 's|"authorized_keys_file": "./authorized_keys/%u"|"authorized_keys_file": "/etc/ssh-notes/authorized_keys/%u"|' /etc/ssh-notes/config.json
+fi
+
+# The server refuses to start without credentials (no more "accept everyone").
+sudo mkdir -p /etc/ssh-notes/authorized_keys
+if [ ! -f "/etc/ssh-notes/users.yaml" ]; then
+    sudo cp users.yaml.example /etc/ssh-notes/users.yaml
+    sudo chmod 600 /etc/ssh-notes/users.yaml
+    echo -e "${YELLOW}Add users to /etc/ssh-notes/users.yaml before starting (hash: ssh-notes-server hash-password)${NC}"
 fi
 
 # Copy binary
@@ -148,6 +158,8 @@ echo ""
 echo -e "${YELLOW}⚠️  IMPORTANT: Make sure to:${NC}"
 echo "  1. Configure DNS to point to this server's IP"
 echo "  2. Update security group to allow SSH (port 22)"
-echo "  3. Test connection: ssh notes.write"
+echo "  3. Add users to /etc/ssh-notes/users.yaml (hash with: ssh-notes-server hash-password)"
+echo "     and/or public keys to /etc/ssh-notes/authorized_keys/<username>"
+echo "  4. Test connection: ssh notes.write"
 echo ""
 

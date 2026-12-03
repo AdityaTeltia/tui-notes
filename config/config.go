@@ -53,7 +53,7 @@ var DefaultConfig = Config{
 		DataDir: "./data",
 	},
 	Security: SecurityConfig{
-		AuthMode:         "none",
+		AuthMode:         "password", // "none" also needs the -allow-no-auth flag
 		RequirePassword:  false,
 		MaxLoginAttempts: 5,
 		SessionTimeout:   3600,

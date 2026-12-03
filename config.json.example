@@ -5,10 +5,10 @@
     "data_dir": "./data"
   },
   "security": {
-    "auth_mode": "none",
+    "auth_mode": "password",
     "require_password": false,
-    "password_file": "",
-    "authorized_keys_file": "",
+    "password_file": "./users.yaml",
+    "authorized_keys_file": "./authorized_keys/%u",
     "max_login_attempts": 5,
     "session_timeout": 3600
   },

@@ -164,25 +164,33 @@ See [INSTALL.md](INSTALL.md) for detailed setup instructions.
 
 ### Authentication
 
+The server fails closed: it refuses to start unless the configured auth mode has credentials.
+Set `security.auth_mode` to `password`, `key` or `both`.
+
 #### Password Authentication
 
-By default, the server accepts any password (for demo purposes). In production, implement proper password hashing:
+1. Generate a bcrypt hash for each user:
+```bash
+./ssh-notes-server hash-password
+```
 
-1. Create a `users.yaml` file:
+2. Create `users.yaml` (see `users.yaml.example`) and set `security.password_file` to its path:
 ```yaml
 users:
   - username: alice
-    password_hash: $2a$10$...
-  - username: bob
-    password_hash: $2a$10$...
+    password_hash: "$2a$10$..."
 ```
-
-2. Update `auth.go` to load and verify passwords using bcrypt.
 
 #### SSH Key Authentication
 
-1. Add public keys to `~/.ssh/authorized_keys` format
-2. Update `publicKeyAuth` in `main.go` to verify keys
+Set `security.authorized_keys_file` to a path containing `%u`, for example
+`/etc/ssh-notes/authorized_keys/%u`. `%u` is replaced by the login username, and the file uses the
+OpenSSH `authorized_keys` format. Without `%u`, every listed key can log in as any user.
+
+#### No Authentication (local testing only)
+
+`auth_mode: "none"` lets anyone read and edit every user's notes. The server only accepts it when
+started with `-allow-no-auth`.
 
 ## Data Storage
 

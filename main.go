@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +23,7 @@ var (
 	port        = flag.String("port", "", "SSH server port (overrides config)")
 	dataDir     = flag.String("data", "", "Data directory (overrides config)")
 	version     = flag.Bool("version", false, "Show version information")
+	allowNoAuth = flag.Bool("allow-no-auth", false, "Allow auth_mode \"none\" (local testing only: anyone can access every user's notes)")
 )
 
 const Version = "1.0.0"
@@ -30,6 +32,10 @@ func main() {
 	defer utils.RecoverPanic()
 	
 	// Check if running as CLI command
+	if len(os.Args) > 1 && os.Args[1] == "hash-password" {
+		hashPasswordCommand()
+		return
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "export" || os.Args[1] == "import") {
 		runCLI()
 		return
@@ -89,7 +95,10 @@ func main() {
 	}
 
 	// Configure authentication based on config
-	setupAuth(server, cfg)
+	if err := setupAuth(server, cfg); err != nil {
+		fmt.Fprintf(os.Stderr, "Authentication setup failed: %v\n", err)
+		logger.Fatal("Authentication setup failed: %v", err)
+	}
 
 	// Load host key
 	if err := server.SetOption(ssh.HostKeyFile(hostKeyFile)); err != nil {
@@ -116,54 +125,95 @@ func main() {
 	}
 }
 
-func setupAuth(server *ssh.Server, cfg *config.Config) {
+// setupAuth configures authentication. It fails closed: a mode whose
+// credentials are missing is an error rather than "accept everyone".
+func setupAuth(server *ssh.Server, cfg *config.Config) error {
 	switch cfg.Security.AuthMode {
 	case "password":
-		server.PasswordHandler = setupPasswordAuth(cfg)
+		h, err := setupPasswordAuth(cfg)
+		if err != nil {
+			return err
+		}
+		server.PasswordHandler = h
 	case "key":
-		server.PublicKeyHandler = setupKeyAuth(cfg)
+		h, err := setupKeyAuth(cfg)
+		if err != nil {
+			return err
+		}
+		server.PublicKeyHandler = h
 	case "both":
-		server.PasswordHandler = setupPasswordAuth(cfg)
-		server.PublicKeyHandler = setupKeyAuth(cfg)
-	default: // "none"
-		server.PasswordHandler = func(ctx ssh.Context, password string) bool { return true }
-		server.PublicKeyHandler = func(ctx ssh.Context, key ssh.PublicKey) bool { return true }
+		ph, err := setupPasswordAuth(cfg)
+		if err != nil {
+			return err
+		}
+		kh, err := setupKeyAuth(cfg)
+		if err != nil {
+			return err
+		}
+		server.PasswordHandler = ph
+		server.PublicKeyHandler = kh
+	case "none":
+		if !*allowNoAuth {
+			return fmt.Errorf(`auth_mode "none" lets anyone read and edit every user's notes; ` +
+				`use "password", "key" or "both", or pass -allow-no-auth for local testing only`)
+		}
+		logger.Warn("Authentication is DISABLED (-allow-no-auth). Anyone can access every user's notes.")
+		// With no handlers set, the SSH server accepts clients without authentication.
+	default:
+		return fmt.Errorf("unknown auth_mode %q (use password, key, both or none)", cfg.Security.AuthMode)
 	}
+	return nil
 }
 
-func setupPasswordAuth(cfg *config.Config) func(ssh.Context, string) bool {
-	if !cfg.Security.RequirePassword {
-		return func(ctx ssh.Context, password string) bool { return true }
+func setupPasswordAuth(cfg *config.Config) (func(ssh.Context, string) bool, error) {
+	if cfg.Security.PasswordFile == "" {
+		return nil, fmt.Errorf("password auth needs security.password_file (users with bcrypt hashes; " +
+			"generate a hash with: ssh-notes-server hash-password)")
 	}
-	
-	// Load password file if specified
 	auth := NewUserAuth()
-	if cfg.Security.PasswordFile != "" {
-		if err := auth.LoadUsers(cfg.Security.PasswordFile); err != nil {
-			logger.Warn("Failed to load password file: %v", err)
-		}
+	if err := auth.LoadUsers(cfg.Security.PasswordFile); err != nil {
+		return nil, fmt.Errorf("load password file: %w", err)
 	}
-	
+	if auth.Count() == 0 {
+		return nil, fmt.Errorf("password file %s has no users", cfg.Security.PasswordFile)
+	}
+	logger.Info("Loaded %d user(s) from %s", auth.Count(), cfg.Security.PasswordFile)
+
 	return func(ctx ssh.Context, password string) bool {
 		username := ctx.User()
 		if err := utils.ValidateUsername(username); err != nil {
 			logger.Warn("Invalid username: %s", username)
 			return false
 		}
-		return auth.VerifyPassword(username, password)
-	}
+		ok := auth.VerifyPassword(username, password)
+		if !ok {
+			logger.Warn("Failed password login for %s from %s", username, ctx.RemoteAddr())
+		}
+		return ok
+	}, nil
 }
 
-func setupKeyAuth(cfg *config.Config) func(ssh.Context, ssh.PublicKey) bool {
-	return func(ctx ssh.Context, key ssh.PublicKey) bool {
-		// In production, check against authorized_keys file
-		// For now, accept all keys if no file specified
-		if cfg.Security.AuthorizedKeysFile == "" {
-			return true
-		}
-		// TODO: Implement authorized_keys checking
-		return true
+func setupKeyAuth(cfg *config.Config) (func(ssh.Context, ssh.PublicKey) bool, error) {
+	pattern := cfg.Security.AuthorizedKeysFile
+	if pattern == "" {
+		return nil, fmt.Errorf("key auth needs security.authorized_keys_file " +
+			"(OpenSSH authorized_keys format; %%u is replaced by the username, e.g. /etc/ssh-notes/authorized_keys/%%u)")
 	}
+	if !strings.Contains(pattern, "%u") {
+		logger.Warn("authorized_keys_file has no %%u: every listed key can log in as ANY username")
+	}
+	return func(ctx ssh.Context, key ssh.PublicKey) bool {
+		username := ctx.User()
+		if err := utils.ValidateUsername(username); err != nil {
+			logger.Warn("Invalid username: %s", username)
+			return false
+		}
+		ok := keyAuthorized(authorizedKeysPath(pattern, username), key)
+		if !ok {
+			logger.Warn("Rejected public key for %s from %s", username, ctx.RemoteAddr())
+		}
+		return ok
+	}, nil
 }
 
 func handleSSHSession(s ssh.Session) {

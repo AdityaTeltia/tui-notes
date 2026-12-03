@@ -1,0 +1,5 @@
+# Copy to users.yaml and point security.password_file at it.
+# Generate each hash with:  ./ssh-notes-server hash-password
+users:
+  - username: alice
+    password_hash: "$2a$10$REPLACE_WITH_BCRYPT_HASH"

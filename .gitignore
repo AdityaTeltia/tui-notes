@@ -23,6 +23,10 @@ go.work
 data/
 *.json
 
+# Credentials
+users.yaml
+authorized_keys/
+
 # Host keys
 host_key
 host_key.pub
